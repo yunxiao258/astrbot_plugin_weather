@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """天气插件新功能测试（v1.1.0）：多日预报、生活指数、天气提醒、子命令分发、配置脏值防御。
 
 所有测试均 mock 天气抓取（_fetch_raw/_fetch_weather/_fetch_forecast），不联网、不写真实 plugin_data。
@@ -12,7 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from astrbot_plugin_weather.main import WeatherPlugin  # noqa: E402
+from astrbot_plugin_weather.main import WeatherPlugin
 
 
 class FakeSession:
@@ -70,16 +69,23 @@ def make_day(date, tmin, tmax, hours):
 def make_j1():
     """模拟 wttr.in j1 响应：3 天数据 + 当前条件"""
     return {
-        "current_condition": [{
-            "temp_C": "28",
-            "humidity": "70",
-            "uvIndex": "8",
-            "windspeedKmph": "12",
-            "winddir16Point": "SE",
-            "weatherDesc": [{"value": "多云"}],
-        }],
+        "current_condition": [
+            {
+                "temp_C": "28",
+                "humidity": "70",
+                "uvIndex": "8",
+                "windspeedKmph": "12",
+                "winddir16Point": "SE",
+                "weatherDesc": [{"value": "多云"}],
+            }
+        ],
         "weather": [
-            make_day("2026-08-22", 24, 35, [make_hour(10), make_hour(20, "多云"), make_hour(90, "雷阵雨")]),
+            make_day(
+                "2026-08-22",
+                24,
+                35,
+                [make_hour(10), make_hour(20, "多云"), make_hour(90, "雷阵雨")],
+            ),
             make_day("2026-08-23", 22, 30, [make_hour(5)]),
             make_day("2026-08-24", -2, 8, []),
         ],
@@ -104,8 +110,12 @@ class TestForecastDaysConfig(unittest.TestCase):
         self.assertEqual(make_plugin()._forecast_days(), 3)
 
     def test_dirty_fallback(self):
-        self.assertEqual(make_plugin({"weather_forecast_days": None})._forecast_days(), 3)
-        self.assertEqual(make_plugin({"weather_forecast_days": "abc"})._forecast_days(), 3)
+        self.assertEqual(
+            make_plugin({"weather_forecast_days": None})._forecast_days(), 3
+        )
+        self.assertEqual(
+            make_plugin({"weather_forecast_days": "abc"})._forecast_days(), 3
+        )
 
     def test_clamp_range(self):
         self.assertEqual(make_plugin({"weather_forecast_days": 0})._forecast_days(), 1)
@@ -118,7 +128,9 @@ class TestParseForecast(unittest.TestCase):
         days = make_plugin()._parse_forecast_data("北京", make_j1())
         self.assertEqual(len(days), 3)
         self.assertEqual([d["label"] for d in days], ["今天", "明天", "后天"])
-        self.assertEqual([d["date"] for d in days], ["2026-08-22", "2026-08-23", "2026-08-24"])
+        self.assertEqual(
+            [d["date"] for d in days], ["2026-08-22", "2026-08-23", "2026-08-24"]
+        )
 
     def test_parse_mid_hour_text(self):
         # 天气现象取正午时段描述
@@ -143,7 +155,9 @@ class TestParseForecast(unittest.TestCase):
     def test_parse_empty_and_garbage(self):
         self.assertEqual(make_plugin()._parse_forecast_data("北京", None), [])
         self.assertEqual(make_plugin()._parse_forecast_data("北京", {}), [])
-        self.assertEqual(make_plugin()._parse_forecast_data("北京", {"weather": []}), [])
+        self.assertEqual(
+            make_plugin()._parse_forecast_data("北京", {"weather": []}), []
+        )
 
     def test_fetch_forecast_mocked_raw(self):
         p = make_plugin()
@@ -278,7 +292,9 @@ class TestWeatherAlerts(unittest.TestCase):
 class TestCommandDispatch(unittest.TestCase):
     def test_forecast_command(self):
         p = make_plugin()
-        p._fetch_forecast = lambda city: p._parse_forecast_data(city, make_j1()) if city == "北京" else []
+        p._fetch_forecast = lambda city: (
+            p._parse_forecast_data(city, make_j1()) if city == "北京" else []
+        )
         r = run(p.weather_cmd(FakeEvent("/天气 预报 北京")))
         text = chain_text(r)
         self.assertIn("未来 3 天预报", text)

@@ -1,9 +1,9 @@
-# -*- coding: utf-8 -*-
 """天气查询插件单元测试：命令查询、格式化、默认城市/最近城市记忆、定时播报、去重、脏值防御
 
 所有测试均 mock 天气抓取（_fetch_weather），使用内存替身替换持久化与 context，
 不联网、不写真实 plugin_data。
 """
+
 import asyncio
 import os
 import sys
@@ -13,7 +13,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from astrbot_plugin_weather.main import WeatherPlugin  # noqa: E402
+from astrbot_plugin_weather.main import WeatherPlugin
 
 # 固定天气数据（模拟 _fetch_weather 返回的统一结构）
 FIXED_WEATHER = {
@@ -29,6 +29,7 @@ FIXED_WEATHER = {
 
 class FakeSession:
     """最小会话替身"""
+
     def __init__(self, umo="onebot:GroupMessage:123"):
         self.umo = umo
 
@@ -38,6 +39,7 @@ class FakeSession:
 
 class FakeEvent:
     """最小事件替身：仅支持 session/message_str/chain_result/get_sender_id"""
+
     def __init__(self, message_str="/天气 北京", umo="onebot:GroupMessage:123"):
         self.session = FakeSession(umo)
         self.message_str = message_str
@@ -51,6 +53,7 @@ class FakeEvent:
 
 class FakeContext:
     """内存替身：记录 send_message 调用，不真实发送"""
+
     def __init__(self):
         self.sent = []
 
@@ -94,8 +97,15 @@ class TestFormatWeather(unittest.TestCase):
         self.assertNotIn("风力", text)
 
     def test_format_no_temp(self):
-        w = {"city": "北京", "date": "2026-08-14", "text": "阴",
-             "temp_min": None, "temp_max": None, "humidity": None, "wind": ""}
+        w = {
+            "city": "北京",
+            "date": "2026-08-14",
+            "text": "阴",
+            "temp_min": None,
+            "temp_max": None,
+            "humidity": None,
+            "wind": "",
+        }
         text = make_plugin()._format_weather(w)
         self.assertIn("温度: 未知", text)
         self.assertIn("增减衣物", text)
@@ -137,11 +147,15 @@ class TestParseWeatherData(unittest.TestCase):
 
     def _wttr_data(self, **overrides):
         data = {
-            "current_condition": [{
-                "temp_C": "25", "humidity": "60",
-                "weatherDesc": [{"value": "晴"}],
-                "winddir16Point": "SE", "windspeedKmph": "11",
-            }],
+            "current_condition": [
+                {
+                    "temp_C": "25",
+                    "humidity": "60",
+                    "weatherDesc": [{"value": "晴"}],
+                    "winddir16Point": "SE",
+                    "windspeedKmph": "11",
+                }
+            ],
             "weather": [{"date": "2026-08-14", "mintempC": "21", "maxtempC": "31"}],
         }
         data.update(overrides)
@@ -163,7 +177,9 @@ class TestParseWeatherData(unittest.TestCase):
         self.assertIsNone(p._parse_weather_data("北京", None))
         self.assertIsNone(p._parse_weather_data("北京", []))
         self.assertIsNone(p._parse_weather_data("北京", {"foo": 1}))
-        self.assertIsNone(p._parse_weather_data("北京", {"weather": [], "current_condition": []}))
+        self.assertIsNone(
+            p._parse_weather_data("北京", {"weather": [], "current_condition": []})
+        )
 
     def test_parse_missing_temp_falls_back_to_current(self):
         data = self._wttr_data()
@@ -225,7 +241,7 @@ class TestQueryCommand(unittest.TestCase):
         # 抓取抛异常 → 降级提示，不崩溃
         p = make_plugin()
 
-        def boom(city):  # noqa: ARG001
+        def boom(city):
             raise RuntimeError("network down")
 
         p._fetch_weather = boom
@@ -280,14 +296,16 @@ class TestPushSchedule(unittest.TestCase):
     """定时播报：到达时间触发、同天去重、关闭/未运行/未到点不推"""
 
     def make_push_plugin(self, config=None):
-        p = make_plugin(config={
-            "weather_push_enable": True,
-            "weather_push_time": "07:30",
-            "weather_push_groups": "123,456",
-            "weather_push_platform": "onebot",
-            "default_city": "北京",
-            **(config or {}),
-        })
+        p = make_plugin(
+            config={
+                "weather_push_enable": True,
+                "weather_push_time": "07:30",
+                "weather_push_groups": "123,456",
+                "weather_push_platform": "onebot",
+                "default_city": "北京",
+                **(config or {}),
+            }
+        )
         p._fetch_weather = lambda city: dict(FIXED_WEATHER)
         return p
 

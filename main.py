@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """AstrBot 天气查询插件：/天气 城市 实时天气 + 多日预报 + 生活指数 + 早间定时播报"""
 
 import asyncio
@@ -6,14 +5,14 @@ import json
 import os
 import re
 import urllib.parse
-import urllib.request
 from datetime import datetime
 
+import httpx
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.all import MessageChain
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Plain
-from astrbot.api.star import Context, Star, StarTools, register
+from astrbot.api.star import Context, Star, StarTools
 
 # 插件元数据
 PLUGIN_NAME = "astrbot_plugin_weather"
@@ -24,7 +23,7 @@ try:
 except ImportError:
     from hub_bridge import HUB_PROTOCOL_VERSION, emit_hub_event
 
-PLUGIN_VERSION = "1.3.1"
+PLUGIN_VERSION = "1.3.2"
 
 # 后台定时检查间隔（秒）
 PUSH_CHECK_INTERVAL = 30
@@ -48,7 +47,6 @@ _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 MAX_BODY_BYTES = 2 * 1024 * 1024
 
 
-@register(PLUGIN_NAME, PLUGIN_AUTHOR, PLUGIN_DESC, PLUGIN_VERSION)
 class WeatherPlugin(Star):
     HUB_PROTOCOL_VERSION = HUB_PROTOCOL_VERSION
     """天气查询与早间播报：/天气 城市名 查询；定时向目标群推送当天天气"""
@@ -63,10 +61,14 @@ class WeatherPlugin(Star):
             self.data_dir = os.path.abspath(str(custom_dir))
         else:
             try:
-                self.data_dir = os.path.abspath(str(StarTools.get_data_dir(PLUGIN_NAME)))
+                self.data_dir = os.path.abspath(
+                    str(StarTools.get_data_dir(PLUGIN_NAME))
+                )
             except Exception:
                 self.data_dir = os.path.join(
-                    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                    os.path.dirname(
+                        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                    ),
                     "plugin_data",
                     PLUGIN_NAME,
                 )
@@ -76,12 +78,19 @@ class WeatherPlugin(Star):
                 "plugin_data",
                 PLUGIN_NAME,
             )
-            if os.path.isdir(_legacy_dir) and os.path.abspath(_legacy_dir) != self.data_dir:
+            if (
+                os.path.isdir(_legacy_dir)
+                and os.path.abspath(_legacy_dir) != self.data_dir
+            ):
                 import shutil
+
                 os.makedirs(self.data_dir, exist_ok=True)
                 try:
                     for _fn in os.listdir(_legacy_dir):
-                        _sp, _dp = os.path.join(_legacy_dir, _fn), os.path.join(self.data_dir, _fn)
+                        _sp, _dp = (
+                            os.path.join(_legacy_dir, _fn),
+                            os.path.join(self.data_dir, _fn),
+                        )
                         if os.path.isfile(_sp) and not os.path.exists(_dp):
                             shutil.copy2(_sp, _dp)
                 except Exception:
@@ -101,7 +110,9 @@ class WeatherPlugin(Star):
         self._task: asyncio.Task | None = None
         self._running = False
 
-        logger.info(f"【{PLUGIN_NAME}】插件初始化完成，定时播报: {self.config.get('weather_push_enable', False)}")
+        logger.info(
+            f"【{PLUGIN_NAME}】插件初始化完成，定时播报: {self.config.get('weather_push_enable', False)}"
+        )
 
     # ========== 工具方法 ==========
 
@@ -161,7 +172,9 @@ class WeatherPlugin(Star):
 
     def _push_time(self) -> str:
         """读取定时播报时间，校验 HH:MM 格式，非法值回退默认 07:30"""
-        target = str(self.config.get("weather_push_time", DEFAULT_PUSH_TIME) or DEFAULT_PUSH_TIME).strip()
+        target = str(
+            self.config.get("weather_push_time", DEFAULT_PUSH_TIME) or DEFAULT_PUSH_TIME
+        ).strip()
         if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", target):
             target = DEFAULT_PUSH_TIME
         return target
@@ -289,11 +302,21 @@ class WeatherPlugin(Star):
         for template in WEATHER_SOURCES:
             try:
                 url = template.format(city=urllib.parse.quote(city))
-                req = urllib.request.Request(url, headers={"User-Agent": _UA})
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    raw = resp.read(MAX_BODY_BYTES + 1)
-                if len(raw) > MAX_BODY_BYTES:
-                    raise ValueError(f"响应体过大（>{MAX_BODY_BYTES} 字节）")
+                chunks: list[bytes] = []
+                total = 0
+                with httpx.Client(timeout=10.0, follow_redirects=True) as client:
+                    with client.stream("GET", url, headers={"User-Agent": _UA}) as resp:
+                        resp.raise_for_status()
+                        for chunk in resp.iter_bytes(chunk_size=16384):
+                            if not chunk:
+                                continue
+                            total += len(chunk)
+                            if total > MAX_BODY_BYTES:
+                                raise ValueError(
+                                    f"响应体过大（>{MAX_BODY_BYTES} 字节）"
+                                )
+                            chunks.append(chunk)
+                raw = b"".join(chunks)
                 return json.loads(raw.decode("utf-8", errors="ignore"))
             except Exception as e:
                 # 单个数据源失败仅告警，继续尝试下一源
@@ -303,7 +326,9 @@ class WeatherPlugin(Star):
 
     def _forecast_days(self) -> int:
         """多日预报天数（1~7），脏值回退默认 3"""
-        v = self._safe_int(self.config.get("weather_forecast_days"), DEFAULT_FORECAST_DAYS)
+        v = self._safe_int(
+            self.config.get("weather_forecast_days"), DEFAULT_FORECAST_DAYS
+        )
         if v is None:
             return DEFAULT_FORECAST_DAYS
         return min(7, max(1, v))
@@ -384,7 +409,8 @@ class WeatherPlugin(Star):
                     rain_chance = max(chances)
             return {
                 "city": city or "未知城市",
-                "date": str(today.get("date") or "").strip() or self._now().strftime("%Y-%m-%d"),
+                "date": str(today.get("date") or "").strip()
+                or self._now().strftime("%Y-%m-%d"),
                 "text": text or "未知",
                 "temp_min": temp_min,
                 "temp_max": temp_max,
@@ -429,7 +455,9 @@ class WeatherPlugin(Star):
     def _format_weather(self, weather: dict) -> str:
         """把统一天气结构格式化为播报文本（城市/日期/现象/温度/湿度/风力/建议）"""
         city = str(weather.get("city") or "未知城市")
-        date = str(weather.get("date") or "").strip() or self._now().strftime("%Y-%m-%d")
+        date = str(weather.get("date") or "").strip() or self._now().strftime(
+            "%Y-%m-%d"
+        )
         text = str(weather.get("text") or "未知")
         tmin = weather.get("temp_min")
         tmax = weather.get("temp_max")
@@ -487,7 +515,11 @@ class WeatherPlugin(Star):
                     pick = hourly[len(hourly) // 2] if len(hourly) >= 3 else hourly[0]
                     if isinstance(pick, dict):
                         desc = pick.get("weatherDesc") or []
-                        if isinstance(desc, list) and desc and isinstance(desc[0], dict):
+                        if (
+                            isinstance(desc, list)
+                            and desc
+                            and isinstance(desc[0], dict)
+                        ):
                             text = str(desc[0].get("value") or "").strip()
                     for h in hourly:
                         if isinstance(h, dict):
@@ -497,14 +529,16 @@ class WeatherPlugin(Star):
                 if chances:
                     rain_chance = max(chances)
                 label = ["今天", "明天", "后天"][i] if i < 3 else date
-                days.append({
-                    "date": date,
-                    "label": label,
-                    "text": text or "未知",
-                    "temp_min": tmin,
-                    "temp_max": tmax,
-                    "rain_chance": rain_chance,
-                })
+                days.append(
+                    {
+                        "date": date,
+                        "label": label,
+                        "text": text or "未知",
+                        "temp_min": tmin,
+                        "temp_max": tmax,
+                        "rain_chance": rain_chance,
+                    }
+                )
             return [d for d in days if d["date"]]
         except Exception as e:
             logger.warning(f"【{PLUGIN_NAME}】解析多日预报失败: {e}")
@@ -605,14 +639,18 @@ class WeatherPlugin(Star):
     def _format_indices(self, weather: dict) -> str:
         """把生活指数格式化为播报文本（含天气提醒段落）"""
         city = str(weather.get("city") or "未知城市")
-        date = str(weather.get("date") or "").strip() or self._now().strftime("%Y-%m-%d")
+        date = str(weather.get("date") or "").strip() or self._now().strftime(
+            "%Y-%m-%d"
+        )
         lines = [
             f"🧭 {city} 生活指数",
             "━━━━━━━━━━━━━━━━━━━━━━",
             f"📅 日期: {date}",
         ]
         for name, desc in self._life_indices(weather):
-            icon = {"穿衣": "👕", "洗车": "🚿", "紫外线": "🔆", "运动": "🏃"}.get(name, "•")
+            icon = {"穿衣": "👕", "洗车": "🚿", "紫外线": "🔆", "运动": "🏃"}.get(
+                name, "•"
+            )
             lines.append(f"{icon} {name}: {desc}")
         alerts = self._weather_alerts(weather)
         if alerts:
@@ -642,7 +680,11 @@ class WeatherPlugin(Star):
             alerts.append("强对流提醒：有雷暴或强降雨，请减少外出、远离积水与大树")
         elif "雾" in text:
             alerts.append("大雾提醒：能见度较低，驾车请减速慢行")
-        if not any(k in text for k in ("雨", "雷")) and isinstance(rc, (int, float)) and rc >= 80:
+        if (
+            not any(k in text for k in ("雨", "雷"))
+            and isinstance(rc, (int, float))
+            and rc >= 80
+        ):
             alerts.append(f"降雨提醒：降雨概率约 {int(rc)}%，出门请携带雨具")
         return alerts
 
@@ -734,9 +776,24 @@ class WeatherPlugin(Star):
                 continue
             if await self._send_text_to(umo, text):
                 self._mark_pushed(today, group)
-                alerts = self._weather_alerts(weather) if hasattr(self, "_weather_alerts") else []
+                alerts = (
+                    self._weather_alerts(weather)
+                    if hasattr(self, "_weather_alerts")
+                    else []
+                )
                 ev_name = "weather.alert" if alerts else "weather.pushed"
-                emit_hub_event(PLUGIN_NAME, ev_name, {"umo": umo, "group_id": group, "city": city, "alerts": alerts, "summary": text[:280]}, self.context)
+                emit_hub_event(
+                    PLUGIN_NAME,
+                    ev_name,
+                    {
+                        "umo": umo,
+                        "group_id": group,
+                        "city": city,
+                        "alerts": alerts,
+                        "summary": text[:280],
+                    },
+                    self.context,
+                )
 
     # ========== 指令处理 ==========
 
@@ -746,17 +803,16 @@ class WeatherPlugin(Star):
         try:
             self._learn_platform(event)
             raw = event.message_str.strip()
-            if raw.startswith("/"):
-                raw = raw[1:]
+            raw = raw.removeprefix("/")
             city = ""
-            m = re.match(r"^天气\s*(.*)$", raw, re.S)
+            m = re.match(r"^天气\s*(.*)$", raw, re.DOTALL)
             rest = (m.group(1) or "").strip() if m else ""
             # 子命令识别：预报/未来 → 多日预报；指数 → 生活指数
             sub = ""
             for kw in ("预报", "未来", "指数"):
                 if rest.startswith(kw):
                     sub = kw
-                    rest = rest[len(kw):].strip()
+                    rest = rest[len(kw) :].strip()
                     break
             city = rest.split()[0] if rest.split() else rest
             # 城市参数取第一段（/天气 北京 上海 只查询第一个）
@@ -775,13 +831,15 @@ class WeatherPlugin(Star):
             return await self._cmd_current(event, display_city)
         except Exception as e:
             logger.error(f"【{PLUGIN_NAME}】天气查询异常: {e}")
-            return self._send_text(event, f"❌ 查询天气失败: {str(e)}")
+            return self._send_text(event, f"❌ 查询天气失败: {e!s}")
 
     async def _cmd_current(self, event: AstrMessageEvent, city: str):
         """实时天气查询"""
         weather = await asyncio.to_thread(self._fetch_weather, city)
         if not weather:
-            return self._send_text(event, f"❌ 获取「{city}」天气失败，请检查城市名是否正确或稍后重试")
+            return self._send_text(
+                event, f"❌ 获取「{city}」天气失败，请检查城市名是否正确或稍后重试"
+            )
         # 查询成功后记录最近城市（按会话）并持久化
         self._remember_city(str(event.session), weather.get("city") or city)
         return self._send_text(event, self._format_weather(weather))
@@ -790,7 +848,9 @@ class WeatherPlugin(Star):
         """多日预报查询（默认 3 天，可配置 1~7 天）"""
         days = await asyncio.to_thread(self._fetch_forecast, city)
         if not days:
-            return self._send_text(event, f"❌ 获取「{city}」多日预报失败，请检查城市名是否正确或稍后重试")
+            return self._send_text(
+                event, f"❌ 获取「{city}」多日预报失败，请检查城市名是否正确或稍后重试"
+            )
         # 预报成功同样记忆最近城市
         self._remember_city(str(event.session), city)
         return self._send_text(event, self._format_forecast(city, days))
@@ -799,7 +859,9 @@ class WeatherPlugin(Star):
         """生活指数查询（穿衣/洗车/紫外线/运动 + 天气提醒）"""
         weather = await asyncio.to_thread(self._fetch_weather, city)
         if not weather:
-            return self._send_text(event, f"❌ 获取「{city}」天气失败，无法生成生活指数，请稍后重试")
+            return self._send_text(
+                event, f"❌ 获取「{city}」天气失败，无法生成生活指数，请稍后重试"
+            )
         self._remember_city(str(event.session), weather.get("city") or city)
         return self._send_text(event, self._format_indices(weather))
 
@@ -820,14 +882,26 @@ class WeatherPlugin(Star):
         return {
             "version": PLUGIN_VERSION,
             "status": "online",
-            "metrics": {"默认城市": self._default_city() or "未设", "早间播报": "开" if self._push_enabled() else "关", "目标群": len(self._push_groups())},
+            "metrics": {
+                "默认城市": self._default_city() or "未设",
+                "早间播报": "开" if self._push_enabled() else "关",
+                "目标群": len(self._push_groups()),
+            },
             "actions": ["get_status", "query_city"],
         }
 
     async def hub_action(self, action: str, params: dict | None = None) -> dict:
         p = params or {}
         if action == "get_status":
-            return {"ok": True, "data": {"default_city": self._default_city(), "push_enabled": self._push_enabled(), "push_time": self._push_time(), "push_groups": self._push_groups()}}
+            return {
+                "ok": True,
+                "data": {
+                    "default_city": self._default_city(),
+                    "push_enabled": self._push_enabled(),
+                    "push_time": self._push_time(),
+                    "push_groups": self._push_groups(),
+                },
+            }
         if action == "query_city":
             city = str(p.get("city") or self._default_city() or "北京").strip()
             w = await asyncio.to_thread(self._fetch_weather, city)
