@@ -24,7 +24,7 @@ try:
 except ImportError:
     from hub_bridge import HUB_PROTOCOL_VERSION, emit_hub_event
 
-PLUGIN_VERSION = "1.3.0"
+PLUGIN_VERSION = "1.3.1"
 
 # 后台定时检查间隔（秒）
 PUSH_CHECK_INTERVAL = 30
@@ -70,6 +70,7 @@ class WeatherPlugin(Star):
                     "plugin_data",
                     PLUGIN_NAME,
                 )
+            # 仅只读迁移历史旧版数据至 StarTools.get_data_dir()（data/plugin_data/<plugin_name>），所有写入均严格位于标准数据目录
             _legacy_dir = os.path.join(
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                 "plugin_data",

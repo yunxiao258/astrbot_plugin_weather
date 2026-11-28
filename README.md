@@ -69,7 +69,7 @@
 
 ## 数据与隐私
 
-- 最近城市记忆与推送去重记录保存在 `data/plugins/plugin_data/astrbot_plugin_weather/` 下；
+- 最近城市记忆与推送去重记录通过 `StarTools.get_data_dir()` 保存在 `data/plugin_data/astrbot_plugin_weather/` 下；
 - 除天气数据源外，插件不收集、不上传任何数据。
 
 ## 测试
