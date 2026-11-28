@@ -13,7 +13,7 @@ from astrbot.api import AstrBotConfig, logger
 from astrbot.api.all import MessageChain
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.message_components import Plain
-from astrbot.api.star import Context, Star, register
+from astrbot.api.star import Context, Star, StarTools, register
 
 # 插件元数据
 PLUGIN_NAME = "astrbot_plugin_weather"
@@ -24,7 +24,7 @@ try:
 except ImportError:
     from hub_bridge import HUB_PROTOCOL_VERSION, emit_hub_event
 
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1.3.0"
 
 # 后台定时检查间隔（秒）
 PUSH_CHECK_INTERVAL = 30
@@ -62,11 +62,29 @@ class WeatherPlugin(Star):
         if custom_dir:
             self.data_dir = os.path.abspath(str(custom_dir))
         else:
-            self.data_dir = os.path.join(
+            try:
+                self.data_dir = os.path.abspath(str(StarTools.get_data_dir(PLUGIN_NAME)))
+            except Exception:
+                self.data_dir = os.path.join(
+                    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                    "plugin_data",
+                    PLUGIN_NAME,
+                )
+            _legacy_dir = os.path.join(
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                 "plugin_data",
                 PLUGIN_NAME,
             )
+            if os.path.isdir(_legacy_dir) and os.path.abspath(_legacy_dir) != self.data_dir:
+                import shutil
+                os.makedirs(self.data_dir, exist_ok=True)
+                try:
+                    for _fn in os.listdir(_legacy_dir):
+                        _sp, _dp = os.path.join(_legacy_dir, _fn), os.path.join(self.data_dir, _fn)
+                        if os.path.isfile(_sp) and not os.path.exists(_dp):
+                            shutil.copy2(_sp, _dp)
+                except Exception:
+                    pass
         os.makedirs(self.data_dir, exist_ok=True)
 
         # 去重记录：{日期(YYYY-MM-DD): [已推送群号, ...]}
